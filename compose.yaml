@@ -1,0 +1,11 @@
+services:
+  app:
+    image: attendanceapp:latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - attendance-data:/app/Data
+    restart: unless-stopped
+
+volumes:
+  attendance-data:

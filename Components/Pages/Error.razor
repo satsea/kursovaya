@@ -1,0 +1,35 @@
+﻿@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Ошибка</PageTitle>
+
+<h1 class="text-danger">Ошибка.</h1>
+<h2 class="text-danger">При обработке запроса произошла ошибка.</h2>
+
+@if (ShowRequestId)
+{
+    <p>
+        <strong>Идентификатор запроса:</strong> <code>@RequestId</code>
+    </p>
+}
+
+<h3>Режим разработки</h3>
+<p>
+    Среда <strong>Development</strong> отображает подробную информацию о произошедшей ошибке.
+</p>
+<p>
+    <strong>Не включайте среду Development в опубликованном приложении.</strong>
+    Она может раскрыть пользователям служебную информацию из исключений.
+    Для локальной отладки задайте переменной окружения <strong>ASPNETCORE_ENVIRONMENT</strong> значение <strong>Development</strong> и перезапустите приложение.
+</p>
+
+@code{
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+    private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

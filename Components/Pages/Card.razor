@@ -1,0 +1,16 @@
+<div class="col-sm-6 col-xl">
+    <div class="card h-100">
+        <div class="card-body">
+            <div class="text-muted">@Title</div>
+            <div class="fs-3 fw-bold">@Value</div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public string Title { get; set; } = "";
+
+    [Parameter]
+    public object? Value { get; set; }
+}

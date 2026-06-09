@@ -1,0 +1,165 @@
+@page "/Account/Register"
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using AttendanceApp.Data
+@inject UserManager<ApplicationUser> UserManager
+@inject IUserStore<ApplicationUser> UserStore
+@inject SignInManager<ApplicationUser> SignInManager
+@inject ApplicationDbContext Db
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Регистрация</PageTitle>
+
+<h1>Регистрация</h1>
+
+<p class="text-muted">Регистрация доступна только для студентов.</p>
+
+<div class="row">
+    <div class="col-lg-7">
+        <StatusMessage Message="@Message" />
+
+        <EditForm Model="Input" method="post" OnValidSubmit="RegisterUser" FormName="register">
+            <DataAnnotationsValidator />
+            <ValidationSummary class="text-danger" />
+
+            <div class="row g-2">
+                <div class="col-md-6">
+                    <label>Фамилия</label>
+                    <InputText class="form-control" @bind-Value="Input.LastName" />
+                </div>
+                <div class="col-md-6">
+                    <label>Имя</label>
+                    <InputText class="form-control" @bind-Value="Input.FirstName" />
+                </div>
+                <div class="col-md-6">
+                    <label>Отчество</label>
+                    <InputText class="form-control" @bind-Value="Input.Patronymic" />
+                </div>
+                <div class="col-md-6">
+                    <label>Группа</label>
+                    <InputSelect class="form-select" @bind-Value="Input.StudentGroupId">
+                        <option value="0">Выберите группу</option>
+                        @foreach (var group in groups)
+                        {
+                            <option value="@group.StudentGroupId">@group.GroupName</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="col-md-6">
+                    <label>Номер зачётной книжки</label>
+                    <InputText class="form-control" @bind-Value="Input.StudentNumber" />
+                </div>
+                <div class="col-12">
+                    <label>Email</label>
+                    <InputText class="form-control" autocomplete="username" @bind-Value="Input.Email" />
+                </div>
+                <div class="col-md-6">
+                    <label>Пароль</label>
+                    <InputText type="password" class="form-control" autocomplete="new-password" @bind-Value="Input.Password" />
+                </div>
+                <div class="col-md-6">
+                    <label>Подтверждение пароля</label>
+                    <InputText type="password" class="form-control" autocomplete="new-password" @bind-Value="Input.ConfirmPassword" />
+                </div>
+            </div>
+
+            <button class="btn btn-primary mt-3" type="submit">Зарегистрироваться</button>
+        </EditForm>
+    </div>
+</div>
+
+@code {
+    IEnumerable<IdentityError>? errors;
+    List<StudentGroup> groups = [];
+
+    [SupplyParameterFromForm]
+    InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    string? ReturnUrl { get; set; }
+
+    string? Message =>
+        errors is null ? null : $"Ошибка: {string.Join(", ", errors.Select(x => x.Description))}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        groups = await Db.StudentGroups.OrderBy(x => x.GroupName).ToListAsync();
+    }
+
+    async Task RegisterUser(EditContext _)
+    {
+        if (Input.StudentGroupId == 0)
+        {
+            errors = [new IdentityError { Description = "Выберите группу." }];
+            return;
+        }
+
+        var user = new ApplicationUser
+        {
+            LastName = Input.LastName,
+            FirstName = Input.FirstName,
+            Patronymic = Input.Patronymic,
+        };
+
+        await UserStore.SetUserNameAsync(user, Input.Email, CancellationToken.None);
+        await ((IUserEmailStore<ApplicationUser>)UserStore).SetEmailAsync(user, Input.Email, CancellationToken.None);
+
+        var result = await UserManager.CreateAsync(user, Input.Password);
+        if (!result.Succeeded)
+        {
+            errors = result.Errors;
+            return;
+        }
+
+        await UserManager.AddToRoleAsync(user, "Student");
+
+        Db.Students.Add(
+            new Student
+            {
+                LastName = Input.LastName,
+                FirstName = Input.FirstName,
+                Patronymic = Input.Patronymic,
+                StudentNumber = Input.StudentNumber,
+                StudentGroupId = Input.StudentGroupId,
+                IsActive = true,
+                ApplicationUserId = user.Id,
+            }
+        );
+        await Db.SaveChangesAsync();
+
+        await SignInManager.SignInAsync(user, false);
+        RedirectManager.RedirectTo(ReturnUrl);
+    }
+
+    sealed class InputModel
+    {
+        [Required]
+        [StringLength(100, MinimumLength = 2)]
+        public string LastName { get; set; } = "";
+
+        [Required]
+        [StringLength(100, MinimumLength = 2)]
+        public string FirstName { get; set; } = "";
+
+        public string? Patronymic { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Выберите группу.")]
+        public int StudentGroupId { get; set; }
+
+        [Required]
+        [StringLength(30)]
+        public string StudentNumber { get; set; } = "";
+
+        [Required]
+        [EmailAddress]
+        public string Email { get; set; } = "";
+
+        [Required]
+        [StringLength(100, MinimumLength = 6)]
+        public string Password { get; set; } = "";
+
+        [Compare(nameof(Password), ErrorMessage = "Пароли не совпадают.")]
+        public string ConfirmPassword { get; set; } = "";
+    }
+}

@@ -1,0 +1,255 @@
+@page "/admin/add-user"
+@attribute [Authorize(Roles="Administrator")]
+@rendermode InteractiveServer
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@inject UserManager<ApplicationUser> UserManager
+@inject ApplicationDbContext Db
+
+<PageTitle>Добавить пользователя</PageTitle>
+
+<h1>Добавить пользователя</h1>
+<p class="text-muted">Создание аккаунта и связанной записи студента или преподавателя.</p>
+
+@if (!string.IsNullOrWhiteSpace(message))
+{
+    <div class="alert alert-success">@message</div>
+}
+
+@if (errors.Count > 0)
+{
+    <div class="alert alert-danger">
+        <ul class="mb-0">
+            @foreach (var error in errors)
+            {
+                <li>@error</li>
+            }
+        </ul>
+    </div>
+}
+
+<EditForm Model="model" OnValidSubmit="CreateUser">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <h2 class="h5">Аккаунт</h2>
+    <div class="row g-2 mb-3">
+        <div class="col-md-4">
+            <label>Роль</label>
+            <InputSelect class="form-select" @bind-Value="model.Role">
+                <option value="Student">Студент</option>
+                <option value="Teacher">Преподаватель</option>
+                <option value="Administrator">Администратор</option>
+            </InputSelect>
+        </div>
+        <div class="col-md-4">
+            <label>Email</label>
+            <InputText class="form-control" autocomplete="username" @bind-Value="model.Email" />
+        </div>
+        <div class="col-md-4">
+            <label>Пароль</label>
+            <InputText type="password" class="form-control" autocomplete="new-password" @bind-Value="model.Password" />
+        </div>
+        <div class="col-md-4">
+            <label>Фамилия</label>
+            <InputText class="form-control" @bind-Value="model.LastName" />
+        </div>
+        <div class="col-md-4">
+            <label>Имя</label>
+            <InputText class="form-control" @bind-Value="model.FirstName" />
+        </div>
+        <div class="col-md-4">
+            <label>Отчество</label>
+            <InputText class="form-control" @bind-Value="model.Patronymic" />
+        </div>
+    </div>
+
+    @if (model.Role == "Student")
+    {
+        <h2 class="h5">Параметры студента</h2>
+        <div class="row g-2 mb-3">
+            <div class="col-md-4">
+                <label>Группа</label>
+                <InputSelect class="form-select" @bind-Value="model.StudentGroupId">
+                    <option value="0">Выберите группу</option>
+                    @foreach (var group in groups)
+                    {
+                        <option value="@group.StudentGroupId">@group.GroupName</option>
+                    }
+                </InputSelect>
+            </div>
+            <div class="col-md-4">
+                <label>Номер зачётной книжки</label>
+                <InputText class="form-control" @bind-Value="model.StudentNumber" />
+            </div>
+            <div class="col-md-4">
+                <label>Дата рождения</label>
+                <InputDate class="form-control" @bind-Value="model.BirthDate" />
+            </div>
+            <div class="col-md-4 form-check mt-4">
+                <InputCheckbox class="form-check-input" @bind-Value="model.IsActive" />
+                <label class="form-check-label">Активен</label>
+            </div>
+        </div>
+    }
+    else if (model.Role == "Teacher")
+    {
+        <h2 class="h5">Параметры преподавателя</h2>
+        <div class="row g-2 mb-3">
+            <div class="col-md-6">
+                <label>Должность</label>
+                <InputText class="form-control" @bind-Value="model.Position" />
+            </div>
+            <div class="col-md-6">
+                <label>Кафедра</label>
+                <InputText class="form-control" @bind-Value="model.Department" />
+            </div>
+        </div>
+    }
+
+    <button class="btn btn-primary" type="submit">Создать пользователя</button>
+</EditForm>
+
+@code {
+    private readonly string[] roles = ["Administrator", "Teacher", "Student"];
+    private CreateUserModel model = new();
+    private List<StudentGroup> groups = [];
+    private List<string> errors = [];
+    private string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        groups = await Db.StudentGroups.OrderBy(x => x.GroupName).ToListAsync();
+    }
+
+    private async Task CreateUser()
+    {
+        errors = [];
+        message = null;
+
+        ValidateRoleSpecificFields();
+        if (errors.Count > 0)
+        {
+            return;
+        }
+
+        var user = new ApplicationUser
+        {
+            UserName = model.Email,
+            Email = model.Email,
+            LastName = model.LastName,
+            FirstName = model.FirstName,
+            Patronymic = model.Patronymic,
+        };
+
+        var result = await UserManager.CreateAsync(user, model.Password);
+        if (!result.Succeeded)
+        {
+            errors = result.Errors.Select(x => x.Description).ToList();
+            return;
+        }
+
+        var roleResult = await UserManager.AddToRoleAsync(user, model.Role);
+        if (!roleResult.Succeeded)
+        {
+            errors = roleResult.Errors.Select(x => x.Description).ToList();
+            return;
+        }
+
+        if (model.Role == "Student")
+        {
+            Db.Students.Add(
+                new Student
+                {
+                    LastName = model.LastName,
+                    FirstName = model.FirstName,
+                    Patronymic = model.Patronymic,
+                    StudentNumber = model.StudentNumber,
+                    BirthDate = model.BirthDate,
+                    IsActive = model.IsActive,
+                    StudentGroupId = model.StudentGroupId,
+                    ApplicationUserId = user.Id,
+                }
+            );
+        }
+        else if (model.Role == "Teacher")
+        {
+            Db.Teachers.Add(
+                new Teacher
+                {
+                    LastName = model.LastName,
+                    FirstName = model.FirstName,
+                    Patronymic = model.Patronymic,
+                    Position = model.Position,
+                    Department = model.Department,
+                    ApplicationUserId = user.Id,
+                }
+            );
+        }
+
+        await Db.SaveChangesAsync();
+        message = $"Пользователь {model.Email} создан.";
+        model = new();
+    }
+
+    private void ValidateRoleSpecificFields()
+    {
+        if (!roles.Contains(model.Role))
+        {
+            errors.Add("Выберите корректную роль.");
+        }
+
+        if (model.Role == "Student")
+        {
+            if (model.StudentGroupId == 0)
+            {
+                errors.Add("Выберите группу студента.");
+            }
+
+            if (string.IsNullOrWhiteSpace(model.StudentNumber))
+            {
+                errors.Add("Укажите номер зачётной книжки.");
+            }
+        }
+    }
+
+    private sealed class CreateUserModel
+    {
+        [Required]
+        public string Role { get; set; } = "Student";
+
+        [Required]
+        [EmailAddress]
+        public string Email { get; set; } = "";
+
+        [Required]
+        [StringLength(100, MinimumLength = 6)]
+        public string Password { get; set; } = "";
+
+        [Required]
+        [StringLength(100, MinimumLength = 2)]
+        public string LastName { get; set; } = "";
+
+        [Required]
+        [StringLength(100, MinimumLength = 2)]
+        public string FirstName { get; set; } = "";
+
+        [StringLength(100)]
+        public string? Patronymic { get; set; }
+
+        public int StudentGroupId { get; set; }
+
+        [StringLength(30)]
+        public string StudentNumber { get; set; } = "";
+
+        public DateTime? BirthDate { get; set; }
+
+        public bool IsActive { get; set; } = true;
+
+        [StringLength(100)]
+        public string? Position { get; set; }
+
+        [StringLength(100)]
+        public string? Department { get; set; }
+    }
+}

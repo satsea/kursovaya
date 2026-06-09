@@ -1,0 +1,133 @@
+@page "/teachers"
+@attribute [Authorize(Roles="Administrator,Teacher")]
+@rendermode InteractiveServer
+@inject ApplicationDbContext Db
+@inject ApplicationAccessService Access
+
+<h1>Преподаватели</h1>
+<p class="text-muted">Справочник преподавателей.</p>
+
+<AuthorizeView Roles="Administrator" Context="auth">
+    @if (editing)
+    {
+        <h2 class="h5">Изменение преподавателя</h2>
+        <EditForm Model="model" OnValidSubmit="Save">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+
+            <div class="row g-2 mb-3">
+                <div class="col">
+                    <InputText class="form-control" placeholder="Фамилия" @bind-Value="model.LastName" />
+                </div>
+                <div class="col">
+                    <InputText class="form-control" placeholder="Имя" @bind-Value="model.FirstName" />
+                </div>
+                <div class="col">
+                    <InputText class="form-control" placeholder="Кафедра" @bind-Value="model.Department" />
+                </div>
+                <div class="col-auto">
+                    <button class="btn btn-primary">Сохранить изменения</button>
+                    <button class="btn btn-outline-secondary" type="button" @onclick="CancelEdit">Отмена</button>
+                </div>
+            </div>
+        </EditForm>
+    }
+</AuthorizeView>
+
+<div class="table-responsive">
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>ФИО</th>
+                <th>Должность</th>
+                <th>Кафедра</th>
+                <th>Занятий</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var x in items)
+            {
+                <tr>
+                    <td>
+                        @x.FullName
+                        @if (currentTeacherId == x.TeacherId)
+                        {
+                            <span class="text-muted">(вы)</span>
+                        }
+                    </td>
+                    <td>@x.Position</td>
+                    <td>@x.Department</td>
+                    <td>@x.Lessons.Count</td>
+                    <td>
+                        <a class="btn btn-sm btn-outline-primary" href="lessons?teacherId=@x.TeacherId">Занятия</a>
+                        <AuthorizeView Roles="Administrator">
+                            <button class="btn btn-sm btn-warning" @onclick="() => Edit(x)">Изменить</button>
+                        </AuthorizeView>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    List<Teacher> items = [];
+    Teacher model = new();
+    int? currentTeacherId;
+    bool editing;
+
+    protected override async Task OnInitializedAsync()
+    {
+        currentTeacherId = (await Access.GetTeacherAsync())?.TeacherId;
+        items = await Db.Teachers.ToListAsync();
+    }
+
+    void Edit(Teacher x)
+    {
+        model = new()
+        {
+            TeacherId = x.TeacherId,
+            LastName = x.LastName,
+            FirstName = x.FirstName,
+            Patronymic = x.Patronymic,
+            Position = x.Position,
+            Department = x.Department,
+            ApplicationUserId = x.ApplicationUserId,
+        };
+        editing = true;
+    }
+
+    async Task Save()
+    {
+        Db.Update(model);
+        await SyncLinkedUserAsync();
+        await Db.SaveChangesAsync();
+        items = await Db.Teachers.ToListAsync();
+        CancelEdit();
+    }
+
+    async Task SyncLinkedUserAsync()
+    {
+        if (string.IsNullOrWhiteSpace(model.ApplicationUserId))
+        {
+            return;
+        }
+
+        var user = await Db.Users.FindAsync(model.ApplicationUserId);
+        if (user is null)
+        {
+            return;
+        }
+
+        user.LastName = model.LastName;
+        user.FirstName = model.FirstName;
+        user.Patronymic = model.Patronymic;
+    }
+
+    void CancelEdit()
+    {
+        model = new();
+        editing = false;
+    }
+}

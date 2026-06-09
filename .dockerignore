@@ -1,0 +1,12 @@
+**
+!AttendanceApp.csproj
+!Program.cs
+!appsettings.json
+!Components/**
+!Data/**
+Data/*.db
+Data/*.db-wal
+Data/*.db-shm
+!Migrations/**
+!Services/**
+!wwwroot/**

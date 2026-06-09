@@ -1,0 +1,128 @@
+@page "/attendance"
+@attribute [Authorize(Roles="Administrator,Teacher")]
+@rendermode InteractiveServer
+@inject ApplicationDbContext Db
+@inject ApplicationAccessService Access
+
+<h1>Ведомость посещаемости</h1>
+
+@if (lesson is null)
+{
+    <div class="alert alert-warning">Занятие не найдено.</div>
+}
+else if (!allowed)
+{
+    <div class="alert alert-danger">У вас нет прав для просмотра этой ведомости.</div>
+}
+else
+{
+    <div class="card mb-3">
+        <div class="card-body">
+            <strong>@lesson.LessonDate.ToString("dd.MM.yyyy")</strong>,
+            @lesson.Subject?.SubjectName,
+            группа @lesson.StudentGroup?.GroupName,
+            @lesson.Teacher?.FullName
+        </div>
+    </div>
+
+    @if (saved)
+    {
+        <div class="alert alert-success">Ведомость успешно сохранена</div>
+    }
+
+    <div class="table-responsive">
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th>Студент</th>
+                    <th>Зачётная книжка</th>
+                    <th>Статус</th>
+                    <th>Комментарий</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var x in records)
+                {
+                    <tr>
+                        <td>@x.Student?.FullName</td>
+                        <td>@x.Student?.StudentNumber</td>
+                        <td>
+                            <InputSelect class="form-select" @bind-Value="x.Status">
+                                @foreach (var s in AttendanceStatuses.All)
+                                {
+                                    <option value="@s">@s</option>
+                                }
+                            </InputSelect>
+                        </td>
+                        <td>
+                            <InputText class="form-control" @bind-Value="x.Comment" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <button class="btn btn-success" @onclick="Save">Сохранить ведомость</button>
+}
+
+@code {
+    [SupplyParameterFromQuery]
+    public int? LessonId { get; set; }
+
+    Lesson? lesson;
+    List<AttendanceRecord> records = [];
+    bool allowed;
+    bool saved;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (LessonId is null)
+        {
+            return;
+        }
+
+        lesson = await Db.Lessons.FindAsync(LessonId);
+        if (lesson is null)
+        {
+            return;
+        }
+
+        allowed = await Access.CanManageLessonAsync(lesson);
+        if (!allowed)
+        {
+            return;
+        }
+
+        var students = await Db.Students
+            .Where(x => x.StudentGroupId == lesson.StudentGroupId && x.IsActive)
+            .ToListAsync();
+        records = await Db.AttendanceRecords
+            .Where(x => x.LessonId == lesson.LessonId)
+            .ToListAsync();
+
+        foreach (var student in students.Where(s => records.All(r => r.StudentId != s.StudentId)))
+        {
+            var record = new AttendanceRecord
+            {
+                LessonId = lesson.LessonId,
+                StudentId = student.StudentId,
+                Student = student,
+            };
+
+            Db.Add(record);
+            records.Add(record);
+        }
+
+        await Db.SaveChangesAsync();
+    }
+
+    async Task Save()
+    {
+        if (lesson is not null && await Access.CanManageLessonAsync(lesson))
+        {
+            await Db.SaveChangesAsync();
+            saved = true;
+        }
+    }
+}

@@ -1,0 +1,94 @@
+@page "/student-attendance"
+@attribute [Authorize(Roles="Administrator,Teacher,Student")]
+@rendermode InteractiveServer
+@inject ApplicationDbContext Db
+@inject ApplicationAccessService Access
+
+<h1>История посещаемости</h1>
+
+@if (!allowed)
+{
+    <div class="alert alert-danger">У вас нет прав для просмотра этой страницы.</div>
+}
+else if (student is null)
+{
+    <div class="alert alert-info">Для аккаунта не указан студент.</div>
+}
+else
+{
+    <h5>@student.FullName, группа @student.StudentGroup?.GroupName</h5>
+
+    <div class="row g-3 my-2">
+        <Card Title="Всего занятий" Value="@records.Count" />
+        <Card Title="Присутствовал" Value="@records.Count(x => x.Status == AttendanceStatuses.Present)" />
+        <Card Title="Пропущено" Value="@records.Count(x => x.Status == AttendanceStatuses.Absent)" />
+        <Card Title="Посещаемость" Value="@($"{Percent:0.#}%")" />
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-striped">
+            <thead>
+                <tr>
+                    <th>Дата</th>
+                    <th>Дисциплина</th>
+                    <th>Тип</th>
+                    <th>Преподаватель</th>
+                    <th>Статус</th>
+                    <th>Комментарий</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var x in records)
+                {
+                    <tr>
+                        <td>@x.Lesson?.LessonDate.ToString("dd.MM.yyyy")</td>
+                        <td>@x.Lesson?.Subject?.SubjectName</td>
+                        <td>@x.Lesson?.LessonType</td>
+                        <td>@x.Lesson?.Teacher?.FullName</td>
+                        <td>@x.Status</td>
+                        <td>@x.Comment</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery]
+    public int? StudentId { get; set; }
+
+    Student? student;
+    List<AttendanceRecord> records = [];
+    bool allowed;
+
+    double Percent =>
+        records.Count == 0
+            ? 0
+            : records.Count(x => AttendanceStatuses.CountsAsAttendance(x.Status)) * 100d / records.Count;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var own = await Access.GetStudentAsync();
+        var isStudent = await Access.IsInRoleAsync("Student");
+
+        if (isStudent)
+        {
+            student = own;
+            allowed = StudentId is null || own?.StudentId == StudentId;
+        }
+        else
+        {
+            allowed = true;
+            student = StudentId is null ? null : await Db.Students.FindAsync(StudentId);
+        }
+
+        if (allowed && student is not null)
+        {
+            records = await Db.AttendanceRecords
+                .Where(x => x.StudentId == student.StudentId)
+                .OrderByDescending(x => x.Lesson!.LessonDate)
+                .ToListAsync();
+        }
+    }
+}

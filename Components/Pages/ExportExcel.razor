@@ -1,0 +1,34 @@
+@page "/export-excel"
+@attribute [Authorize(Roles="Administrator")]
+@rendermode InteractiveServer
+@inject ExcelService Excel
+@inject IJSRuntime JS
+
+<h1>Экспорт в Excel</h1>
+<p class="text-muted">Скачать основные таблицы приложения в едином формате.</p>
+
+<button class="btn btn-success" @onclick="Export" disabled="@busy">
+    @(busy ? "Подготовка файла..." : "Экспорт всех таблиц в Excel")
+</button>
+
+@code {
+    bool busy;
+
+    async Task Export()
+    {
+        busy = true;
+
+        try
+        {
+            var bytes = await Excel.ExportAsync();
+            using var stream = new MemoryStream(bytes);
+            using var reference = new DotNetStreamReference(stream);
+
+            await JS.InvokeVoidAsync("downloadFileFromStream", "attendance_export.xlsx", reference);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

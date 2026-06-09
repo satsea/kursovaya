@@ -1,0 +1,102 @@
+@page "/subjects"
+@attribute [Authorize(Roles="Administrator,Teacher")]
+@rendermode InteractiveServer
+@inject ApplicationDbContext Db
+
+<h1>Дисциплины</h1>
+<p class="text-muted">Справочник учебных дисциплин.</p>
+
+<AuthorizeView Roles="Administrator" Context="auth">
+    <EditForm Model="model" OnValidSubmit="Save">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+
+        <div class="row g-2 mb-3">
+            <div class="col">
+                <InputText class="form-control" placeholder="Название" @bind-Value="model.SubjectName" />
+            </div>
+            <div class="col">
+                <InputText class="form-control" placeholder="Код" @bind-Value="model.SubjectCode" />
+            </div>
+            <div class="col">
+                <InputNumber class="form-control" placeholder="Часы" @bind-Value="model.Hours" />
+            </div>
+            <div class="col-auto">
+                <button class="btn btn-primary">
+                    @(model.SubjectId == 0 ? "Добавить" : "Сохранить")
+                </button>
+            </div>
+        </div>
+    </EditForm>
+</AuthorizeView>
+
+<div class="table-responsive">
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Дисциплина</th>
+                <th>Код</th>
+                <th>Часы</th>
+                <th>Занятий</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var x in items)
+            {
+                <tr>
+                    <td>@x.SubjectName</td>
+                    <td>@x.SubjectCode</td>
+                    <td>@x.Hours</td>
+                    <td>@x.Lessons.Count</td>
+                    <td>
+                        <a class="btn btn-sm btn-outline-primary" href="lessons?subjectId=@x.SubjectId">Занятия</a>
+                        <AuthorizeView Roles="Administrator">
+                            <button class="btn btn-sm btn-warning" @onclick="() => Edit(x)">Редактировать</button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => Delete(x)">Удалить</button>
+                        </AuthorizeView>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    List<Subject> items = [];
+    Subject model = new();
+
+    protected override async Task OnInitializedAsync() => items = await Db.Subjects.ToListAsync();
+
+    void Edit(Subject x) =>
+        model = new()
+        {
+            SubjectId = x.SubjectId,
+            SubjectName = x.SubjectName,
+            SubjectCode = x.SubjectCode,
+            Hours = x.Hours,
+        };
+
+    async Task Save()
+    {
+        if (model.SubjectId == 0)
+        {
+            Db.Add(model);
+        }
+        else
+        {
+            Db.Update(model);
+        }
+
+        await Db.SaveChangesAsync();
+        model = new();
+        items = await Db.Subjects.ToListAsync();
+    }
+
+    async Task Delete(Subject x)
+    {
+        Db.Remove(x);
+        await Db.SaveChangesAsync();
+        items = await Db.Subjects.ToListAsync();
+    }
+}

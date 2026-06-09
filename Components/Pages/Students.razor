@@ -1,0 +1,178 @@
+@page "/students"
+@attribute [Authorize(Roles="Administrator,Teacher,Student")]
+@rendermode InteractiveServer
+@inject ApplicationDbContext Db
+@inject ApplicationAccessService Access
+
+<h1>
+    @(GroupId is null ? "Студенты" : $"Студенты группы {groups.FirstOrDefault(x => x.StudentGroupId == GroupId)?.GroupName}")
+</h1>
+<p class="text-muted">Поиск по ФИО и номеру зачётной книжки.</p>
+
+<div class="row g-2 mb-3">
+    <div class="col-md">
+        <input class="form-control" placeholder="Поиск" @bind="search" @bind:event="oninput" />
+    </div>
+    <div class="col-md">
+        <InputSelect class="form-select" @bind-Value="GroupId">
+            <option value="">Все группы</option>
+            @foreach (var g in groups)
+            {
+                <option value="@g.StudentGroupId">@g.GroupName</option>
+            }
+        </InputSelect>
+    </div>
+</div>
+
+<AuthorizeView Roles="Administrator" Context="auth">
+    @if (editing)
+    {
+        <h2 class="h5">Изменение студента</h2>
+        <EditForm Model="model" OnValidSubmit="Save">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+
+            <div class="row g-2 mb-3">
+                <div class="col">
+                    <InputText class="form-control" placeholder="Фамилия" @bind-Value="model.LastName" />
+                </div>
+                <div class="col">
+                    <InputText class="form-control" placeholder="Имя" @bind-Value="model.FirstName" />
+                </div>
+                <div class="col">
+                    <InputText class="form-control" placeholder="Зачётная книжка" @bind-Value="model.StudentNumber" />
+                </div>
+                <div class="col">
+                    <InputSelect class="form-select" @bind-Value="model.StudentGroupId">
+                        @foreach (var g in groups)
+                        {
+                            <option value="@g.StudentGroupId">@g.GroupName</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="col-auto">
+                    <button class="btn btn-primary">Сохранить изменения</button>
+                    <button class="btn btn-outline-secondary" type="button" @onclick="CancelEdit">Отмена</button>
+                </div>
+            </div>
+        </EditForm>
+    }
+</AuthorizeView>
+
+<div class="table-responsive">
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>ФИО</th>
+                <th>Зачётная книжка</th>
+                <th>Группа</th>
+                <th>Активен</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var x in Filtered)
+            {
+                <tr>
+                    <td>
+                        @x.FullName
+                        @if (currentStudentId == x.StudentId)
+                        {
+                            <span class="text-muted">(вы)</span>
+                        }
+                    </td>
+                    <td>@x.StudentNumber</td>
+                    <td>@x.StudentGroup?.GroupName</td>
+                    <td>@(x.IsActive ? "Да" : "Нет")</td>
+                    <td>
+                        <a class="btn btn-sm btn-outline-primary" href="student-attendance?studentId=@x.StudentId">История</a>
+                        <AuthorizeView Roles="Administrator">
+                            <button class="btn btn-sm btn-warning" @onclick="() => Edit(x)">Изменить</button>
+                        </AuthorizeView>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [SupplyParameterFromQuery]
+    public int? GroupId { get; set; }
+
+    string search = "";
+    bool isStudent;
+    int? currentStudentId;
+    List<Student> items = [];
+    List<StudentGroup> groups = [];
+    Student model = new();
+    bool editing;
+
+    IEnumerable<Student> Filtered =>
+        items.Where(x =>
+            (!isStudent || x.StudentId == currentStudentId)
+            && (GroupId is null || x.StudentGroupId == GroupId)
+            && (
+                string.IsNullOrWhiteSpace(search)
+                || $"{x.FullName} {x.StudentNumber}".Contains(search, StringComparison.OrdinalIgnoreCase)
+            )
+        );
+
+    protected override async Task OnInitializedAsync()
+    {
+        isStudent = await Access.IsInRoleAsync("Student");
+        currentStudentId = (await Access.GetStudentAsync())?.StudentId;
+        groups = await Db.StudentGroups.ToListAsync();
+        items = await Db.Students.ToListAsync();
+    }
+
+    void Edit(Student x)
+    {
+        model = new()
+        {
+            StudentId = x.StudentId,
+            LastName = x.LastName,
+            FirstName = x.FirstName,
+            Patronymic = x.Patronymic,
+            StudentNumber = x.StudentNumber,
+            BirthDate = x.BirthDate,
+            IsActive = x.IsActive,
+            StudentGroupId = x.StudentGroupId,
+            ApplicationUserId = x.ApplicationUserId,
+        };
+        editing = true;
+    }
+
+    async Task Save()
+    {
+        Db.Update(model);
+        await SyncLinkedUserAsync();
+        await Db.SaveChangesAsync();
+        items = await Db.Students.ToListAsync();
+        CancelEdit();
+    }
+
+    async Task SyncLinkedUserAsync()
+    {
+        if (string.IsNullOrWhiteSpace(model.ApplicationUserId))
+        {
+            return;
+        }
+
+        var user = await Db.Users.FindAsync(model.ApplicationUserId);
+        if (user is null)
+        {
+            return;
+        }
+
+        user.LastName = model.LastName;
+        user.FirstName = model.FirstName;
+        user.Patronymic = model.Patronymic;
+    }
+
+    void CancelEdit()
+    {
+        model = new();
+        editing = false;
+    }
+}

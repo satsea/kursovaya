@@ -1,0 +1,289 @@
+@page "/lessons"
+@attribute [Authorize(Roles="Administrator,Teacher")]
+@rendermode InteractiveServer
+@inject ApplicationDbContext Db
+@inject ApplicationAccessService Access
+
+<h1>Занятия</h1>
+<p class="text-muted">Фильтры и переход к массовой ведомости посещаемости.</p>
+
+<h2 class="h5">Фильтры списка</h2>
+
+<div class="row g-2 mb-3">
+    <div class="col">
+        <InputSelect class="form-select" @bind-Value="GroupId">
+            <option value="">Все группы</option>
+            @foreach (var x in groups)
+            {
+                <option value="@x.StudentGroupId">@x.GroupName</option>
+            }
+        </InputSelect>
+    </div>
+    <div class="col">
+        <InputSelect class="form-select" @bind-Value="SubjectId">
+            <option value="">Все дисциплины</option>
+            @foreach (var x in subjects)
+            {
+                <option value="@x.SubjectId">@x.SubjectName</option>
+            }
+        </InputSelect>
+    </div>
+    <div class="col">
+        <InputSelect class="form-select" @bind-Value="TeacherId">
+            <option value="">Все преподаватели</option>
+            @foreach (var x in teachers)
+            {
+                <option value="@x.TeacherId">@x.FullName</option>
+            }
+        </InputSelect>
+    </div>
+    <div class="col">
+        <InputDate class="form-control" @bind-Value="dateFrom" />
+    </div>
+    <div class="col">
+        <InputDate class="form-control" @bind-Value="dateTo" />
+    </div>
+</div>
+
+<h2 class="h5 mt-4">Добавление или редактирование занятия</h2>
+<p class="text-muted">Поля ниже изменяют занятие и не участвуют в фильтрации списка.</p>
+
+<EditForm Model="model" OnValidSubmit="Save">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <div class="row g-2 mb-3">
+        <div class="col">
+            <InputDate class="form-control" @bind-Value="model.LessonDate" />
+        </div>
+        <div class="col">
+            <InputNumber class="form-control" @bind-Value="model.PairNumber" />
+        </div>
+        <div class="col">
+            <InputText class="form-control" placeholder="Тип занятия" @bind-Value="model.LessonType" />
+        </div>
+        <div class="col">
+            <InputText class="form-control" placeholder="Тема" @bind-Value="model.Topic" />
+        </div>
+        <div class="col">
+            <InputSelect class="form-select" @bind-Value="model.StudentGroupId">
+                @foreach (var x in groups)
+                {
+                    <option value="@x.StudentGroupId">@x.GroupName</option>
+                }
+            </InputSelect>
+        </div>
+        <div class="col">
+            <InputSelect class="form-select" @bind-Value="model.SubjectId">
+                @foreach (var x in subjects)
+                {
+                    <option value="@x.SubjectId">@x.SubjectName</option>
+                }
+            </InputSelect>
+        </div>
+        @if (isAdmin)
+        {
+            <div class="col">
+                <InputSelect class="form-select" @bind-Value="model.TeacherId">
+                    @foreach (var x in teachers)
+                    {
+                        <option value="@x.TeacherId">@x.FullName</option>
+                    }
+                </InputSelect>
+            </div>
+        }
+        else
+        {
+            <div class="col form-control">
+                @teachers.FirstOrDefault(x => x.TeacherId == model.TeacherId)?.FullName
+            </div>
+        }
+        <div class="col-auto">
+            <button class="btn btn-primary">
+                @(model.LessonId == 0 ? "Добавить" : "Сохранить")
+            </button>
+        </div>
+    </div>
+</EditForm>
+
+@if (!string.IsNullOrWhiteSpace(message))
+{
+    <div class="alert alert-danger">@message</div>
+}
+
+<div class="table-responsive">
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>Дата</th>
+                <th>Пара</th>
+                <th>Тип</th>
+                <th>Тема</th>
+                <th>Группа</th>
+                <th>Дисциплина</th>
+                <th>Преподаватель</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var x in Filtered)
+            {
+                <tr>
+                    <td>@x.LessonDate.ToString("dd.MM.yyyy")</td>
+                    <td>@x.PairNumber</td>
+                    <td>@x.LessonType</td>
+                    <td>@x.Topic</td>
+                    <td>@x.StudentGroup?.GroupName</td>
+                    <td>@x.Subject?.SubjectName</td>
+                    <td>@x.Teacher?.FullName</td>
+                    <td>
+                        <a class="btn btn-sm btn-outline-primary" href="attendance?lessonId=@x.LessonId">Ведомость</a>
+                        <button class="btn btn-sm btn-warning" @onclick="() => Edit(x)">Редактировать</button>
+                        @if (isAdmin)
+                        {
+                            <button class="btn btn-sm btn-danger" @onclick="() => Delete(x)">Удалить</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [SupplyParameterFromQuery]
+    public int? GroupId { get; set; }
+
+    [SupplyParameterFromQuery]
+    public int? SubjectId { get; set; }
+
+    [SupplyParameterFromQuery]
+    public int? TeacherId { get; set; }
+
+    DateTime? dateFrom;
+    DateTime? dateTo;
+    List<StudentGroup> groups = [];
+    List<Subject> subjects = [];
+    List<Teacher> teachers = [];
+    List<Lesson> items = [];
+    Lesson model = new();
+    bool isAdmin;
+    Teacher? currentTeacher;
+    string? message;
+
+    IEnumerable<Lesson> Filtered =>
+        items.Where(x =>
+            (GroupId is null || x.StudentGroupId == GroupId)
+            && (SubjectId is null || x.SubjectId == SubjectId)
+            && (TeacherId is null || x.TeacherId == TeacherId)
+            && (dateFrom is null || x.LessonDate >= dateFrom)
+            && (dateTo is null || x.LessonDate <= dateTo)
+        );
+
+    protected override async Task OnInitializedAsync()
+    {
+        isAdmin = await Access.IsAdminAsync();
+        currentTeacher = await Access.GetTeacherAsync();
+        groups = await Db.StudentGroups.ToListAsync();
+        subjects = await Db.Subjects.ToListAsync();
+        teachers = await Db.Teachers.ToListAsync();
+
+        await Load();
+        Reset();
+    }
+
+    async Task Load()
+    {
+        var q = Db.Lessons.AsQueryable();
+        if (!isAdmin)
+        {
+            q = currentTeacher is null
+                ? q.Where(x => false)
+                : q.Where(x => x.TeacherId == currentTeacher.TeacherId);
+        }
+
+        items = await q.ToListAsync();
+    }
+
+    void Reset() =>
+        model = new()
+        {
+            StudentGroupId = GroupId ?? groups.FirstOrDefault()?.StudentGroupId ?? 0,
+            SubjectId = SubjectId ?? subjects.FirstOrDefault()?.SubjectId ?? 0,
+            TeacherId = isAdmin
+                ? TeacherId ?? teachers.FirstOrDefault()?.TeacherId ?? 0
+                : currentTeacher?.TeacherId ?? 0,
+        };
+
+    async Task Save()
+    {
+        message = null;
+
+        if (!isAdmin && currentTeacher is null)
+        {
+            message = "Для аккаунта не указан преподаватель.";
+            return;
+        }
+
+        if (!isAdmin)
+        {
+            model.TeacherId = currentTeacher!.TeacherId;
+        }
+
+        if (model.LessonId == 0)
+        {
+            Db.Add(model);
+            await Db.SaveChangesAsync();
+
+            var students = await Db.Students
+                .Where(x => x.StudentGroupId == model.StudentGroupId && x.IsActive)
+                .ToListAsync();
+
+            Db.AttendanceRecords.AddRange(
+                students.Select(x => new AttendanceRecord { LessonId = model.LessonId, StudentId = x.StudentId })
+            );
+        }
+        else
+        {
+            var old = await Db.Lessons.FindAsync(model.LessonId);
+            if (old is null || !await Access.CanManageLessonAsync(old))
+            {
+                message = "У вас нет прав на изменение занятия.";
+                return;
+            }
+
+            Db.Entry(old).CurrentValues.SetValues(model);
+        }
+
+        await Db.SaveChangesAsync();
+        Reset();
+        await Load();
+    }
+
+    void Edit(Lesson x)
+    {
+        model = new()
+        {
+            LessonId = x.LessonId,
+            LessonDate = x.LessonDate,
+            LessonType = x.LessonType,
+            Topic = x.Topic,
+            PairNumber = x.PairNumber,
+            StudentGroupId = x.StudentGroupId,
+            SubjectId = x.SubjectId,
+            TeacherId = x.TeacherId,
+        };
+    }
+
+    async Task Delete(Lesson x)
+    {
+        if (!isAdmin)
+        {
+            return;
+        }
+
+        Db.Remove(x);
+        await Db.SaveChangesAsync();
+        await Load();
+    }
+}

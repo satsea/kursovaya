@@ -1,0 +1,119 @@
+@page "/groups"
+@attribute [Authorize(Roles="Administrator,Teacher")]
+@rendermode InteractiveServer
+@inject ApplicationDbContext Db
+
+<h1>Группы</h1>
+<p class="text-muted">Учебные группы, студенты и занятия.</p>
+
+<AuthorizeView Roles="Administrator" Context="auth">
+    <EditForm Model="model" OnValidSubmit="Save">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+
+        <div class="row g-2 mb-3">
+            <div class="col-md">
+                <InputText class="form-control" placeholder="Название группы" @bind-Value="model.GroupName" />
+            </div>
+            <div class="col-md">
+                <InputNumber class="form-control" placeholder="Курс" @bind-Value="model.Course" />
+            </div>
+            <div class="col-md">
+                <InputText class="form-control" placeholder="Направление" @bind-Value="model.ProgramName" />
+            </div>
+            <div class="col-auto">
+                <button class="btn btn-primary">
+                    @(model.StudentGroupId == 0 ? "Добавить" : "Сохранить")
+                </button>
+            </div>
+        </div>
+    </EditForm>
+</AuthorizeView>
+
+@if (items is null)
+{
+    <p>Загрузка...</p>
+}
+else if (items.Count == 0)
+{
+    <div class="alert alert-info">Данные пока не добавлены</div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>Группа</th>
+                    <th>Курс</th>
+                    <th>Направление</th>
+                    <th>Студентов</th>
+                    <th>Занятий</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var x in items)
+                {
+                    <tr>
+                        <td>@x.GroupName</td>
+                        <td>@x.Course</td>
+                        <td>@x.ProgramName</td>
+                        <td>@x.Students.Count</td>
+                        <td>@x.Lessons.Count</td>
+                        <td>
+                            <a class="btn btn-sm btn-outline-primary" href="students?groupId=@x.StudentGroupId">Студенты</a>
+                            <a class="btn btn-sm btn-outline-secondary" href="lessons?groupId=@x.StudentGroupId">Занятия</a>
+                            <AuthorizeView Roles="Administrator">
+                                <button class="btn btn-sm btn-warning" @onclick="() => Edit(x)">Редактировать</button>
+                                <button class="btn btn-sm btn-danger" @onclick="() => Delete(x)">Удалить</button>
+                            </AuthorizeView>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    List<StudentGroup>? items;
+    StudentGroup model = new();
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load() => items = await Db.StudentGroups.ToListAsync();
+
+    void Edit(StudentGroup x) =>
+        model = new()
+        {
+            StudentGroupId = x.StudentGroupId,
+            GroupName = x.GroupName,
+            Course = x.Course,
+            ProgramName = x.ProgramName,
+            Faculty = x.Faculty,
+        };
+
+    async Task Save()
+    {
+        if (model.StudentGroupId == 0)
+        {
+            Db.Add(model);
+        }
+        else
+        {
+            Db.Update(model);
+        }
+
+        await Db.SaveChangesAsync();
+        model = new();
+        await Load();
+    }
+
+    async Task Delete(StudentGroup x)
+    {
+        Db.Remove(x);
+        await Db.SaveChangesAsync();
+        await Load();
+    }
+}

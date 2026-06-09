@@ -1,0 +1,252 @@
+@page "/"
+@rendermode InteractiveServer
+@using Plotly.Blazor.LayoutLib
+@using Plotly.Blazor.Traces.ScatterLib
+@inject ApplicationDbContext Db
+@inject ApplicationAccessService Access
+
+<PageTitle>Главная</PageTitle>
+
+<h1>Учёт посещаемости студентов</h1>
+
+@if (!isAuthenticated)
+{
+    <div class="alert alert-info">Войдите в аккаунт, чтобы просматривать информацию об учебном процессе.</div>
+    <a class="btn btn-primary" href="Account/Login">Войти</a>
+}
+else if (loading)
+{
+    <p>Загрузка...</p>
+}
+else
+{
+    <p class="text-muted">@dashboardDescription</p>
+
+    <div class="row g-3 mb-4">
+        <Card Title="Группы" Value="@groups" />
+        <Card Title="Студенты" Value="@students" />
+        <Card Title="Дисциплины" Value="@subjects" />
+        <Card Title="Занятия" Value="@lessons" />
+        <Card Title="Посещаемость" Value="@($"{percent:0.#}%")" />
+    </div>
+
+    <div class="row g-3 mb-4">
+        @foreach (var chart in charts)
+        {
+            <div class="col-xl-6">
+                <div class="border rounded p-3 bg-white h-100">
+                    <h2 class="h5">@chart.Title</h2>
+                    <PlotlyChart @bind-Config="chart.Config" @bind-Layout="chart.Layout" @bind-Data="chart.Data" />
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (isStudent)
+    {
+        <a class="btn btn-primary" href="student-attendance">Моя посещаемость</a>
+    }
+    else
+    {
+        <a class="btn btn-primary" href="lessons">Перейти к занятиям</a>
+    }
+}
+
+@code {
+    private bool loading = true;
+    private bool isAuthenticated;
+    private bool isStudent;
+    private bool isTeacher;
+    private bool isAdministrator;
+    private int groups;
+    private int students;
+    private int subjects;
+    private int lessons;
+    private double percent;
+    private string dashboardDescription = "Сводная информация по учебному процессу.";
+    private readonly List<DashboardChart> charts = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        isAuthenticated = await Access.GetUserAsync() is not null;
+        if (!isAuthenticated)
+        {
+            loading = false;
+            return;
+        }
+
+        isStudent = await Access.IsInRoleAsync("Student");
+        isTeacher = await Access.IsInRoleAsync("Teacher");
+        isAdministrator = await Access.IsInRoleAsync("Administrator");
+
+        groups = await Db.StudentGroups.CountAsync();
+        students = await Db.Students.CountAsync();
+        subjects = await Db.Subjects.CountAsync();
+        lessons = await Db.Lessons.CountAsync();
+
+        var recordsQuery = Db.AttendanceRecords
+            .AsNoTracking()
+            .Include(x => x.Student)
+                .ThenInclude(x => x!.StudentGroup)
+            .Include(x => x.Lesson)
+                .ThenInclude(x => x!.Subject)
+            .Include(x => x.Lesson)
+                .ThenInclude(x => x!.StudentGroup)
+            .Include(x => x.Lesson)
+                .ThenInclude(x => x!.Teacher)
+            .AsQueryable();
+
+        if (isStudent)
+        {
+            var student = await Access.GetStudentAsync();
+            recordsQuery = student is null
+                ? recordsQuery.Where(x => false)
+                : recordsQuery.Where(x => x.StudentId == student.StudentId);
+            dashboardDescription = "Персональная аналитика по вашей посещаемости.";
+        }
+        else if (isTeacher)
+        {
+            var teacher = await Access.GetTeacherAsync();
+            recordsQuery = teacher is null
+                ? recordsQuery.Where(x => false)
+                : recordsQuery.Where(x => x.Lesson != null && x.Lesson.TeacherId == teacher.TeacherId);
+            dashboardDescription = "Аналитика по занятиям и группам преподавателя.";
+        }
+        else if (isAdministrator)
+        {
+            dashboardDescription = "Общая аналитика администратора по всем данным.";
+        }
+
+        var records = await recordsQuery.ToListAsync();
+        percent = records.Count == 0
+            ? 0
+            : records.Count(x => AttendanceStatuses.CountsAsAttendance(x.Status)) * 100d / records.Count;
+
+        if (isStudent)
+        {
+            BuildStudentCharts(records);
+        }
+        else if (isTeacher)
+        {
+            BuildTeacherCharts(records);
+        }
+        else
+        {
+            BuildAdministratorCharts(records);
+        }
+
+        loading = false;
+    }
+
+    private void BuildStudentCharts(List<AttendanceRecord> records)
+    {
+        charts.Add(PieChart("Мои статусы посещаемости", records
+            .GroupBy(x => x.Status)
+            .Select(x => new NamedValue(x.Key, x.Count()))));
+
+        charts.Add(BarChart("Посещаемость по дисциплинам", records
+            .GroupBy(x => x.Lesson?.Subject?.SubjectName ?? "Без дисциплины")
+            .Select(x => new NamedValue(x.Key, Percent(x)))));
+
+        charts.Add(LineChart("Динамика посещений", records
+            .OrderBy(x => x.Lesson?.LessonDate)
+            .Select(x => new NamedValue(
+                x.Lesson?.LessonDate.ToString("dd.MM") ?? "",
+                AttendanceStatuses.CountsAsAttendance(x.Status) ? 1 : 0))));
+    }
+
+    private void BuildTeacherCharts(List<AttendanceRecord> records)
+    {
+        charts.Add(BarChart("Занятия по группам", records
+            .GroupBy(x => x.Lesson?.StudentGroup?.GroupName ?? "Без группы")
+            .Select(x => new NamedValue(x.Key, x.Select(r => r.LessonId).Distinct().Count()))));
+
+        charts.Add(PieChart("Статусы на моих занятиях", records
+            .GroupBy(x => x.Status)
+            .Select(x => new NamedValue(x.Key, x.Count()))));
+
+        charts.Add(BarChart("Посещаемость по дисциплинам", records
+            .GroupBy(x => x.Lesson?.Subject?.SubjectName ?? "Без дисциплины")
+            .Select(x => new NamedValue(x.Key, Percent(x)))));
+    }
+
+    private void BuildAdministratorCharts(List<AttendanceRecord> records)
+    {
+        charts.Add(PieChart("Общие статусы посещаемости", records
+            .GroupBy(x => x.Status)
+            .Select(x => new NamedValue(x.Key, x.Count()))));
+
+        charts.Add(BarChart("Посещаемость по группам", records
+            .GroupBy(x => x.Student?.StudentGroup?.GroupName ?? "Без группы")
+            .Select(x => new NamedValue(x.Key, Percent(x)))));
+
+        charts.Add(BarChart("Занятия по дисциплинам", records
+            .GroupBy(x => x.Lesson?.Subject?.SubjectName ?? "Без дисциплины")
+            .Select(x => new NamedValue(x.Key, x.Select(r => r.LessonId).Distinct().Count()))));
+    }
+
+    private static DashboardChart BarChart(string title, IEnumerable<NamedValue> source)
+    {
+        var items = Normalize(source);
+        return new DashboardChart(title, [
+            new Bar
+            {
+                X = items.Select(x => (object)x.Name).ToList(),
+                Y = items.Select(x => (object)Math.Round(x.Value, 1)).ToList()
+            }
+        ]);
+    }
+
+    private static DashboardChart PieChart(string title, IEnumerable<NamedValue> source)
+    {
+        var items = Normalize(source);
+        return new DashboardChart(title, [
+            new Pie
+            {
+                Labels = items.Select(x => (object)x.Name).ToList(),
+                Values = items.Select(x => (object)x.Value).ToList()
+            }
+        ]);
+    }
+
+    private static DashboardChart LineChart(string title, IEnumerable<NamedValue> source)
+    {
+        var items = Normalize(source);
+        return new DashboardChart(title, [
+            new Scatter
+            {
+                Mode = ModeFlag.Lines | ModeFlag.Markers,
+                X = items.Select(x => (object)x.Name).ToList(),
+                Y = items.Select(x => (object)x.Value).ToList()
+            }
+        ]);
+    }
+
+    private static List<NamedValue> Normalize(IEnumerable<NamedValue> source)
+    {
+        var items = source.Where(x => !string.IsNullOrWhiteSpace(x.Name)).ToList();
+        return items.Count == 0 ? [new NamedValue("Нет данных", 0)] : items;
+    }
+
+    private static double Percent(IEnumerable<AttendanceRecord> records)
+    {
+        var items = records.ToList();
+        return items.Count == 0
+            ? 0
+            : items.Count(x => AttendanceStatuses.CountsAsAttendance(x.Status)) * 100d / items.Count;
+    }
+
+    private sealed record NamedValue(string Name, double Value);
+
+    private sealed class DashboardChart(string title, IList<ITrace> data)
+    {
+        public string Title { get; } = title;
+        public Config Config { get; set; } = new() { Responsive = true, DisplayLogo = false };
+        public Layout Layout { get; set; } = new()
+        {
+            Height = 320,
+            Margin = new Margin { L = 40, R = 20, T = 16, B = 48 }
+        };
+        public IList<ITrace> Data { get; set; } = data;
+    }
+}

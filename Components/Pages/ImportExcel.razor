@@ -1,0 +1,62 @@
+@page "/import-excel"
+@attribute [Authorize(Roles="Administrator")]
+@rendermode InteractiveServer
+@inject ExcelService Excel
+
+<h1>Импорт из Excel</h1>
+<p class="text-muted">Данные добавляются без удаления существующих записей. Внешние ключи переназначаются автоматически.</p>
+
+<InputFile OnChange="Import" accept=".xlsx" />
+
+@if (busy)
+{
+    <div class="alert alert-info mt-3">Идёт загрузка...</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger mt-3">@error</div>
+}
+
+@if (result is not null)
+{
+    <div class="alert alert-success mt-3">Импорт завершён.</div>
+    <ul>
+        <li>Групп импортировано: @result.Groups</li>
+        <li>Студентов импортировано: @result.Students</li>
+        <li>Дисциплин импортировано: @result.Subjects</li>
+        <li>Преподавателей импортировано: @result.Teachers</li>
+        <li>Занятий импортировано: @result.Lessons</li>
+        <li>Записей посещаемости импортировано: @result.AttendanceRecords</li>
+        <li>Время выполнения: @result.Elapsed.TotalMilliseconds.ToString("0") мс.</li>
+    </ul>
+}
+
+@code {
+    const long MaxFileSize = 10 * 1024 * 1024;
+
+    bool busy;
+    string? error;
+    ImportResult? result;
+
+    async Task Import(InputFileChangeEventArgs e)
+    {
+        busy = true;
+        error = null;
+        result = null;
+
+        try
+        {
+            await using var stream = e.File.OpenReadStream(MaxFileSize);
+            result = await Excel.ImportAsync(stream);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}
